@@ -1,7 +1,7 @@
 {
 	"source" : "builtin",
 	"applications": [{
-		"app_key": "pottedmeat7.VRWalkInPlace",
+		"app_key": "pottedmeat7.vrwalkinplace",
 		"launch_type": "binary",
 		"binary_path_windows": "OpenVR-WalkInPlaceOverlay.exe",
 		"binary_path_linux": "OpenVR-WalkInPlaceOverlay",

@@ -39,7 +39,7 @@ class OverlayController : public QObject {
 	Q_PROPERTY(bool desktopMode READ isDesktopMode)
 
 public:
-	static constexpr const char* applicationKey = "pottedmeat7.VRWalkInPlace";
+	static constexpr const char* applicationKey = "pottedmeat7.vrwalkinplace";
 	static constexpr const char* applicationName = "OpenVR-WalkInPlace";
 	static constexpr const char* applicationVersionString = "v4.3";
 
@@ -56,6 +56,8 @@ private:
 	std::unique_ptr<QTimer> m_pPumpEventsTimer;
 	std::unique_ptr<QTimer> m_pRenderTimer;
 	bool dashboardVisible = false;
+	bool m_overlayFrameSubmitted = false;
+	vr::EVROverlayError m_lastTextureError = vr::VROverlayError_None;
 
 	QPointF m_ptLastMouse;
 	Qt::MouseButtons m_lastMouseButtons = 0;

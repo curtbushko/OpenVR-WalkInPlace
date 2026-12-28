@@ -1,0 +1,44 @@
+{
+  "action_manifest_version": 0,
+  "alias_info": {},
+  "controller_type": "ovrwip_controller",
+  "name": "WalkInPlace feet - Alyx movement only",
+  "description": "Adds foot-driven movement to Alyx without replacing physical-controller weapon or interaction bindings.",
+  "options": {
+    "returnBindingsWithLeftHand": true,
+    "returnBindingsWithRightHand": false,
+    "returnBindingsWithHead": false
+  },
+  "bindings": {
+    "/actions/move": {
+      "sources": [
+        {
+          "path": "/user/treadmill/input/joystick",
+          "mode": "joystick",
+          "parameters": {
+            "deadzone_pct": "5",
+            "maxzone_pct": "90"
+          },
+          "inputs": {
+            "position": {
+              "output": "/actions/move/in/teleportturn"
+            }
+          }
+        },
+        {
+          "path": "/user/treadmill/input/joystick",
+          "mode": "button",
+          "parameters": {
+            "force_input": "position",
+            "haptic_amplitude": "0"
+          },
+          "inputs": {
+            "click": {
+              "output": "/actions/move/in/walk"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

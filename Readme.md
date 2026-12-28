@@ -171,6 +171,123 @@ If you have WIP enabled the graph page will display small squares yellow for wal
 ## Setting up To Re-Build the project from Source
 *You do not need this if you just want to use the WIP overlay*
 
+### Nix development environment (x86_64 Linux)
+
+The flake also provides a self-contained package (`nix build path:.`) and a
+Home Manager module for writable settings and recorded model snapshots. See
+[the Nix configuration guide](docs/nix.md) for installation, profile examples,
+SteamVR registration and backup behavior.
+
+With Nix installed and `nix-command` and `flakes` enabled, run from the repository root:
+
+```sh
+git submodule update --init --recursive
+nix develop
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+```
+
+The shell provides GCC, CMake, Ninja, Qt 5 (including QML modules), Boost,
+Armadillo, cereal, and pinned mlpack 4 / ensmallen headers. `flake.lock` pins all
+inputs; the OpenVR SDK uses the repository's existing submodule revision.
+No manual dependency downloads or system-wide package installation are needed.
+If the new flake files are not yet tracked by Git, use `nix develop path:.`.
+Optional direnv users can run `direnv allow` to load `.envrc` automatically.
+
+Build outputs:
+
+- Overlay: `build/client_overlay/OpenVR-WalkInPlaceOverlay`
+- Driver: `build/driver_vrwalkinplace/lib/libDriverWalkInPlace.so`
+- Client library: `build/lib_vrwalkinplace/lib/libVRWalkInPlace.a`
+
+Resources and the application manifest are copied beside the overlay. With SteamVR
+running and your headset connected, launch from the repository root:
+
+```sh
+./linux/run-nix-overlay.sh
+```
+
+This launcher uses the repository-local `package/nix/overlay` install when present,
+otherwise the CMake development build. It selects XWayland (`xcb`) and Fusion,
+ignores host Qt theme overrides, and uses fontconfig rules compatible with the
+pinned libraries. XWayland and a working `DISPLAY` are required. QML resources are
+resolved beside the executable, not relative to Steam's working directory.
+
+OpenVR's runtime and settings still come from the paths registered in
+`~/.config/openvr/openvrpaths.vrpath` (typically under `~/.local/share/Steam`).
+Those SteamVR files are separate from the overlay's assets in this repository.
+Error **215** means `VRInitError_Driver_WirelessHmdNotConnected`: connect your
+wireless headset to SteamVR before launching the overlay. The older SDK may
+print this as `Unknown error (215)`.
+
+Launcher regression checks (no SteamVR or headset needed):
+
+```sh
+bash tests/nix-launcher.sh
+```
+
+Compilation does not require SteamVR or VR hardware. Running the application does;
+this shell does not install or register the driver. These are development outputs
+that reference Nix store libraries, not a portable release bundle. Runtime behavior
+with SteamVR is not covered by the compile check.
+
+Use this CMake workflow instead of `./build.sh` inside Nix: the legacy script
+hard-codes Ubuntu Qt paths, links the pre-4.x mlpack library, and performs separate
+release bundling. `./build.sh install` is not an installer for these development
+outputs. The Windows Visual Studio workflow is unchanged.
+
+### Linux settings and movement models
+
+- Settings/profiles: `~/.config/OpenVRWalkInPlace/OpenVRWalkInPlace.ini`
+- Recorded models: `~/.local/share/OpenVRWalkInPlace/` (for example, `default.csv`)
+
+Both the desktop window and VR overlay use these locations. `XDG_CONFIG_HOME`
+and `XDG_DATA_HOME`, when set, replace the respective `~/.config` and
+`~/.local/share` roots. SteamVR application/driver registration is separate and
+unchanged.
+
+When upgrading from the old layout, close WalkInPlace and copy your previous
+`~/.config/pottedmeat7/OpenVRWalkInPlace.ini` and the files from
+`~/.local/share/pottedmeat7/OpenVRWalkInPlace/` to the new locations. Keep the old
+files as backups and do not overwrite newer destination files. Linux no longer
+reads the old locations; the Windows storage layout is unchanged.
+
+### SlimeVR tracker setup
+
+The **Tracked Devices** page lists all discovered controllers and trackers by
+serial/body name, including SlimeVR's waist, chest, knees and feet. Each role
+supports at most two selected devices; this is an algorithm limit, not a limit
+on how many devices the selector displays.
+
+For a two-foot starting configuration:
+
+- Select **LEFT FOOT** and **RIGHT FOOT** under both **Trackers compared to
+  movement model** and **Trackers for pace**.
+- Leave waist, chest, knees and physical controllers unselected in these groups.
+  SlimeVR can continue using the other trackers for body tracking.
+- Keep headset motion checking on; headset rotation checking can be off to allow
+  normal head turns. WIP starts enabled by default; switch **Enable WIP** off
+  before recording/calibration or changing game bindings.
+- Save a profile (named `default` to load it automatically). New profiles store
+  device serials so reordered devices do not silently select the wrong body part.
+  Existing index-only profiles still load; re-save them to capture serials.
+- Create a **New Data Model** and follow the recording prompts while walking in
+  place. Select and **Apply** the completed model. Recording must use your actual
+  movements; no sample model is generated by installation.
+
+Game-specific movement bindings and sensitivity still need to be checked before
+using WIP in a game. The two feet supply matching/pace data; this does not make
+all six body trackers into independent locomotion inputs.
+
+Build and run the tracker/profile/QML regression tests in the Nix shell:
+
+```sh
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+```
+
+### Manual dependency setup (without Nix)
+
 ### Boost
 - WINDOWS
 	1. Goto https://sourceforge.net/projects/boost/files/boost-binaries/1.71.0/

@@ -95,7 +95,9 @@ namespace walkinplace {
 		format.setProfile(QSurfaceFormat::CompatibilityProfile);
 		format.setDepthBufferSize(16);
 		format.setStencilBufferSize(8);
-		format.setSamples(16);
+		// The overlay FBO is single-sampled. Multisampled GLX offscreen surfaces
+		// can fail makeCurrent() on NVIDIA/XWayland even when create() succeeds.
+		format.setSamples(0);
 
 		m_pOpenGLContext.reset(new QOpenGLContext());
 		m_pOpenGLContext->setFormat(format);
@@ -107,7 +109,9 @@ namespace walkinplace {
 		m_pOffscreenSurface.reset(new QOffscreenSurface());
 		m_pOffscreenSurface->setFormat(m_pOpenGLContext->format());
 		m_pOffscreenSurface->create();
-		m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get());
+		if (!m_pOffscreenSurface->isValid() || !m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get())) {
+			throw std::runtime_error("Could not make the overlay OpenGL context current");
+		}
 
 		if (!vr::VROverlay()) {
 			QMessageBox::critical(nullptr, "OpenVR WalkInPlace Overlay", "Is OpenVR running?");
@@ -182,10 +186,17 @@ namespace walkinplace {
 			m_pRenderTimer->setInterval(5);
 			connect(m_pRenderTimer.get(), SIGNAL(timeout()), this, SLOT(renderOverlay()));
 
+			// QML construction may change the current context before FBO allocation.
+			if (!m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get())) {
+				throw std::runtime_error("Could not make OpenGL context current for the overlay framebuffer");
+			}
 			QOpenGLFramebufferObjectFormat fboFormat;
 			fboFormat.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
 			fboFormat.setTextureTarget(GL_TEXTURE_2D);
 			m_pFbo.reset(new QOpenGLFramebufferObject(quickItem->width(), quickItem->height(), fboFormat));
+			if (!m_pFbo->isValid()) {
+				throw std::runtime_error("Could not create the overlay framebuffer");
+			}
 
 			m_pRenderControl.reset(new QQuickRenderControl());
 			m_pWindow.reset(new QQuickWindow(m_pRenderControl.get()));
@@ -212,6 +223,8 @@ namespace walkinplace {
 		m_pPumpEventsTimer->start();
 
 		walkInPlaceTabController.initStage2(this, m_pWindow.get());
+		// Submit a first frame even while hidden so SteamVR has a panel to show.
+		OnRenderRequest();
 	}
 
 
@@ -223,10 +236,16 @@ namespace walkinplace {
 
 	void OverlayController::renderOverlay() {
 		if (!desktopMode) {
-			// skip rendering if the overlay isn't visible
-			if (!vr::VROverlay() || !vr::VROverlay()->IsOverlayVisible(m_ulOverlayHandle) && !vr::VROverlay()->IsOverlayVisible(m_ulOverlayThumbnailHandle))
+			// Only skip hidden panels once an initial texture has been submitted.
+			if (!vr::VROverlay() || (m_overlayFrameSubmitted
+				&& !vr::VROverlay()->IsOverlayVisible(m_ulOverlayHandle)
+				&& !vr::VROverlay()->IsOverlayVisible(m_ulOverlayThumbnailHandle)))
 				return;
 			m_pRenderControl->polishItems();
+			if (!m_pOpenGLContext->makeCurrent(m_pOffscreenSurface.get())) {
+				LOG("Could not make OpenGL context current while rendering the overlay");
+				return;
+			}
 			m_pRenderControl->sync();
 			m_pRenderControl->render();
 
@@ -238,7 +257,16 @@ namespace walkinplace {
 #else
 				vr::Texture_t texture = { (void*)unTexture, vr::TextureType_OpenGL, vr::ColorSpace_Auto };
 #endif
-				vr::VROverlay()->SetOverlayTexture(m_ulOverlayHandle, &texture);
+				m_pOpenGLContext->functions()->glFlush();
+				const auto error = vr::VROverlay()->SetOverlayTexture(m_ulOverlayHandle, &texture);
+				if (error != vr::VROverlayError_None && error != m_lastTextureError) {
+					LOG("Could not submit overlay texture: " << vr::VROverlay()->GetOverlayErrorNameFromEnum(error));
+				}
+				m_lastTextureError = error;
+				if (error == vr::VROverlayError_None && !m_overlayFrameSubmitted) {
+					m_overlayFrameSubmitted = true;
+					LOG("Submitted first overlay frame: " << m_pFbo->width() << "x" << m_pFbo->height());
+				}
 			}
 			m_pOpenGLContext->functions()->glFlush(); // We need to flush otherwise the texture may be empty.*/
 		}
@@ -355,6 +383,7 @@ namespace walkinplace {
 			}
 			case vr::VREvent_OverlayShown: {
 				m_pWindow->update();
+				OnRenderRequest();
 				break;
 			}
 			case vr::VREvent_Quit: {

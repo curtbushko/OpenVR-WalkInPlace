@@ -1,4 +1,5 @@
 #include "WalkInPlaceTabController.h"
+#include "../storagepaths.h"
 #include <QQuickWindow>
 #include <QApplication>
 #include <QtQuick/QQuickView>
@@ -8,6 +9,7 @@
 #include "../overlaycontroller.h"
 #include <openvr_math.h>
 #include <chrono>
+#include <map>
 
 #define LOG(text) std::cerr << text << std::endl;
 #define ERROR(text) std::cerr << text << std::endl;
@@ -103,84 +105,28 @@ namespace walkinplace {
 						maxValidDeviceId = id + 1;
 					}
 				}
-				int cntrlIdx = 0;
-				int trkrIdx = 0;
-				int cntrlCount = 0;
+				restoreProfileDevices();
+				int controllerCount = 0;
 				for (auto dev : deviceInfos) {
-					if (dev->deviceClass == vr::ETrackedDeviceClass::TrackedDeviceClass_Controller) {
-						cntrlCount++;
-						if (cntrlCount >= 2) {
-							hasTwoControllers = true;
-						}
+					if (dev->serial.find("ovrwip") != std::string::npos) {
+						ovrwipCNTRLID = dev->openvrId;
+						continue;
 					}
-					if (currentProfileIdx >= 0 && currentProfileIdx < walkInPlaceProfiles.size()) {
-						if (dev->serial.find("ovrwip") == std::string::npos) {
-							auto p = &walkInPlaceProfiles[currentProfileIdx];
-							if (controller1ID == vr::k_unTrackedDeviceIndexInvalid && p->cntrl1Idx >= 0) {
-								if (dev->deviceClass == p->cntrl1Type && cntrlIdx == p->cntrl1Idx) {
-									controller1ID = dev->openvrId;
-									dev->isTrackedAsCNTRL = true;
-								}
+					if (dev->deviceClass == vr::TrackedDeviceClass_Controller) {
+						++controllerCount;
+						if (currentProfileIdx < 0 && !initializedProfile) {
+							if (controller1ID == vr::k_unTrackedDeviceIndexInvalid) {
+								controller1ID = dev->openvrId;
+								dev->isTrackedAsCNTRL = true;
 							}
-							else if (controller2ID == vr::k_unTrackedDeviceIndexInvalid && p->cntrl2Idx >= 0) {
-								if (dev->deviceClass == p->cntrl2Type && cntrlIdx == p->cntrl2Idx) {
-									controller2ID = dev->openvrId;
-									dev->isTrackedAsCNTRL = true;
-								}
-							}
-							if (tracker1ID == vr::k_unTrackedDeviceIndexInvalid && p->trkr1Idx >= 0) {
-								if (dev->deviceClass == p->trkr1Type && trkrIdx == p->trkr1Idx) {
-									tracker1ID = dev->openvrId;
-									dev->isTrackedAsTRKR = true;
-								}
-							}
-							else if (tracker2ID == vr::k_unTrackedDeviceIndexInvalid && p->trkr2Idx >= 0) {
-								if (dev->deviceClass == p->trkr2Type && trkrIdx == p->trkr2Idx) {
-									tracker2ID = dev->openvrId;
-									dev->isTrackedAsTRKR = true;
-								}
-							}
-							if (dev->deviceClass == p->cntrl1Type || dev->deviceClass == p->cntrl2Type) {
-								cntrlIdx++;
-							}
-							else if (dev->deviceClass == p->trkr1Type || dev->deviceClass == p->trkr2Type) {
-								trkrIdx++;
+							else if (controller2ID == vr::k_unTrackedDeviceIndexInvalid && controller1ID != dev->openvrId) {
+								controller2ID = dev->openvrId;
+								dev->isTrackedAsCNTRL = true;
 							}
 						}
-						else {
-							ovrwipCNTRLID = dev->openvrId;
-						}
-					}
-					else {
-						if (dev->deviceClass == vr::ETrackedDeviceClass::TrackedDeviceClass_Controller) {
-							if (dev->serial.find("ovrwip") == std::string::npos) {
-								if (controller1ID == vr::k_unTrackedDeviceIndexInvalid) {
-									controller1ID = dev->openvrId;
-									dev->isTrackedAsCNTRL = true;
-								}
-								else if (controller2ID == vr::k_unTrackedDeviceIndexInvalid && dev->openvrId != controller1ID) {
-									if (!initializedProfile) {
-										controller2ID = dev->openvrId;
-										dev->isTrackedAsCNTRL = true;
-									}
-								}
-							}
-							else {
-								ovrwipCNTRLID = dev->openvrId;
-							}
-						}
-						/*else if (dev->deviceClass == vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker) {
-							if (tracker1ID == vr::k_unTrackedDeviceIndexInvalid) {
-								tracker1ID = dev->openvrId;
-								//dev->isTrackedAsTRKR = true;
-							}
-							else if (tracker2ID == vr::k_unTrackedDeviceIndexInvalid && dev->openvrId != tracker1ID) {
-								tracker2ID = dev->openvrId;
-								//dev->isTrackedAsTRKR = true;
-							}
-						}*/
 					}
 				}
+				hasTwoControllers = controllerCount >= 2;
 			}
 		}
 	}
@@ -190,6 +136,56 @@ namespace walkinplace {
 		default:
 		break;
 		}*/
+	}
+
+	QVariantList WalkInPlaceTabController::getDeviceChoices(int deviceClass) {
+		QVariantList choices;
+		int classIndex = 0;
+		for (const auto& device : deviceInfos) {
+			if (device->deviceClass != deviceClass) continue;
+			const int index = classIndex++;
+			if (device->serial.find("ovrwip") != std::string::npos) continue;
+			const auto serial = QString::fromStdString(device->serial);
+			auto label = serial;
+			if (label.isEmpty() || label == "<unknown serial>") {
+				label = QString("Device %1 (unknown serial)").arg(index + 1);
+			}
+			if (label.startsWith("human://")) {
+				label = label.mid(8).replace('_', ' ');
+			}
+			choices.push_back(QVariantMap{{"classIndex", index}, {"serial", serial}, {"label", label}});
+		}
+		return choices;
+	}
+
+	void WalkInPlaceTabController::restoreProfileDevices() {
+		if (!profileDeviceRestorePending || currentProfileIdx < 0
+			|| currentProfileIdx >= static_cast<int>(walkInPlaceProfiles.size())) return;
+		const auto& profile = walkInPlaceProfiles[currentProfileIdx];
+		std::map<int, int> classIndices;
+		for (const auto& device : deviceInfos) {
+			const int index = classIndices[device->deviceClass]++;
+			if (device->serial.find("ovrwip") != std::string::npos) continue;
+			auto restore = [&](int type, int savedIndex, const std::string& serial, uint64_t& id, bool& selected, const char* role) {
+				if (id == vr::k_unTrackedDeviceIndexInvalid && device->deviceClass == type
+					&& (serial.empty() ? index == savedIndex : device->serial == serial)) {
+					id = device->openvrId;
+					selected = true;
+					LOG("Restored " << role << " device: " << device->serial << " (OpenVR " << id << ")");
+				}
+			};
+			restore(profile.cntrl1Type, profile.cntrl1Idx, profile.cntrl1Serial, controller1ID, device->isTrackedAsCNTRL, "pace");
+			restore(profile.cntrl2Type, profile.cntrl2Idx, profile.cntrl2Serial, controller2ID, device->isTrackedAsCNTRL, "pace");
+			restore(profile.trkr1Type, profile.trkr1Idx, profile.trkr1Serial, tracker1ID, device->isTrackedAsTRKR, "movement model");
+			restore(profile.trkr2Type, profile.trkr2Idx, profile.trkr2Serial, tracker2ID, device->isTrackedAsTRKR, "movement model");
+		}
+		auto ready = [](int index, const std::string& serial, uint64_t id) {
+			return (index < 0 && serial.empty()) || id != vr::k_unTrackedDeviceIndexInvalid;
+		};
+		profileDeviceRestorePending = !(ready(profile.cntrl1Idx, profile.cntrl1Serial, controller1ID)
+			&& ready(profile.cntrl2Idx, profile.cntrl2Serial, controller2ID)
+			&& ready(profile.trkr1Idx, profile.trkr1Serial, tracker1ID)
+			&& ready(profile.trkr2Idx, profile.trkr2Serial, tracker2ID));
 	}
 
 	unsigned  WalkInPlaceTabController::getDeviceCount() {
@@ -309,7 +305,7 @@ namespace walkinplace {
 	}
 	void WalkInPlaceTabController::loadDataModel() {
 		try {
-			bool loaded = dataModel.load(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).absolutePath().toStdString() + "/" + model_file_name + model_file_type);
+			bool loaded = dataModel.load(QDir(storage::dataDirectory()).absolutePath().toStdString() + "/" + model_file_name + model_file_type);
 			if (loaded) {
 				//dataModel = dataModel.t();
 				initializedDataModel = true;
@@ -351,7 +347,7 @@ namespace walkinplace {
 			else {
 				dataTrainingRequired = true;
 				clearSamplesAndModel();
-				LOG("unable to load data model at: " << QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).absolutePath().toStdString() + "/" + model_file_name + model_file_type);
+				LOG("unable to load data model at: " << QDir(storage::dataDirectory()).absolutePath().toStdString() + "/" + model_file_name + model_file_type);
 			}
 		}
 		catch (std::exception& e) {
@@ -388,7 +384,7 @@ namespace walkinplace {
 	void WalkInPlaceTabController::completeTraining() {
 		try {
 			dataModel = dataModel.t();
-			mlpack::data::Save(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).absolutePath().toStdString() + "/" + model_file_name + model_file_type, dataModel);
+			mlpack::data::Save(QDir(storage::dataDirectory()).absolutePath().toStdString() + "/" + model_file_name + model_file_type, dataModel);
 			clearSamplesAndModel();
 			initializedDataModel = false;
 			dataTrainingRequired = false;
@@ -559,7 +555,7 @@ namespace walkinplace {
 
 	QList<QString> WalkInPlaceTabController::getDataModelNames() {
 		QList<QString> models;
-		std::string model_loc = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).absolutePath().toStdString();
+		std::string model_loc = QDir(storage::dataDirectory()).absolutePath().toStdString();
 		try {
 			fs::directory_iterator end_iter;
 			for (fs::directory_iterator dir_itr(model_loc); dir_itr != end_iter; ++dir_itr) {
@@ -594,7 +590,7 @@ namespace walkinplace {
 	}
 
 	void WalkInPlaceTabController::deleteDataModel(QString name) {
-		std::string model_loc = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).absolutePath().toStdString() + "/" + name.toStdString() + model_file_type;
+		std::string model_loc = QDir(storage::dataDirectory()).absolutePath().toStdString() + "/" + name.toStdString() + model_file_type;
 		if (std::remove(model_loc.c_str()) != 0) {
 			LOG("could not delete, you can delete manually from: " << model_loc);
 		}
@@ -618,7 +614,7 @@ namespace walkinplace {
 			auto& entry = walkInPlaceProfiles[i];
 			entry.profileName = settings->value("profileName").toString().toStdString();
 			entry.modelFile = settings->value("modelFile", QString((model_file_name).c_str())).toString().toStdString();
-			entry.wipEnabled = settings->value("wipEnabled", false).toBool();
+			entry.wipEnabled = settings->value("wipEnabled", true).toBool();
 			entry.gameType = settings->value("gameType", 0).toInt();
 			entry.hmdType = settings->value("hmdType", 0).toInt();
 			entry.trackHMDVel = settings->value("trackHMDVel", true).toBool();
@@ -630,6 +626,10 @@ namespace walkinplace {
 			entry.cntrl2Idx = settings->value("cntrl2Idx", -1).toInt();
 			entry.trkr1Idx = settings->value("trkr1Idx", -1).toInt();
 			entry.trkr2Idx = settings->value("trkr2Idx", -1).toInt();
+			entry.cntrl1Serial = settings->value("cntrl1Serial").toString().toStdString();
+			entry.cntrl2Serial = settings->value("cntrl2Serial").toString().toStdString();
+			entry.trkr1Serial = settings->value("trkr1Serial").toString().toStdString();
+			entry.trkr2Serial = settings->value("trkr2Serial").toString().toStdString();
 			entry.cntrl1Type = static_cast<vr::ETrackedDeviceClass>(settings->value("cntrl1Type", vr::TrackedDeviceClass::TrackedDeviceClass_Controller).toInt());
 			entry.cntrl2Type = static_cast<vr::ETrackedDeviceClass>(settings->value("cntrl2Type", vr::TrackedDeviceClass::TrackedDeviceClass_Controller).toInt());
 			entry.trkr1Type = static_cast<vr::ETrackedDeviceClass>(settings->value("trkr1Type", vr::TrackedDeviceClass::TrackedDeviceClass_GenericTracker).toInt());
@@ -668,6 +668,10 @@ namespace walkinplace {
 			settings->setValue("cntrl2Idx", p.cntrl2Idx);
 			settings->setValue("trkr1Idx", p.trkr1Idx);
 			settings->setValue("trkr2Idx", p.trkr2Idx);
+			settings->setValue("cntrl1Serial", QString::fromStdString(p.cntrl1Serial));
+			settings->setValue("cntrl2Serial", QString::fromStdString(p.cntrl2Serial));
+			settings->setValue("trkr1Serial", QString::fromStdString(p.trkr1Serial));
+			settings->setValue("trkr2Serial", QString::fromStdString(p.trkr2Serial));
 			settings->setValue("cntrl1Type", p.cntrl1Type);
 			settings->setValue("cntrl2Type", p.cntrl2Type);
 			settings->setValue("trkr1Type", p.trkr1Type);
@@ -715,55 +719,39 @@ namespace walkinplace {
 		profile->minTouch = minTouch;
 		profile->midTouch = midTouch;
 		profile->maxTouch = maxTouch;
-		int cntrlIdx = 0;
-		int trkrIdx = -1;
-		bool cntrl1Saved = false;
-		bool trkr1Saved = false;
-		for (int i = 0; i < 4; i++) {
-			if (getDeviceEnabled(2, i, 0)) {
-				if (!cntrl1Saved) {
-					profile->cntrl1Idx = i;
-					profile->cntrl1Type = vr::ETrackedDeviceClass::TrackedDeviceClass_Controller;
-					cntrl1Saved = true;
-				}
-				else {
-					profile->cntrl2Idx = i;
-					profile->cntrl2Type = vr::ETrackedDeviceClass::TrackedDeviceClass_Controller;
-				}
+		profile->cntrl1Idx = profile->cntrl2Idx = profile->trkr1Idx = profile->trkr2Idx = -1;
+		profile->cntrl1Serial.clear();
+		profile->cntrl2Serial.clear();
+		profile->trkr1Serial.clear();
+		profile->trkr2Serial.clear();
+		std::map<int, int> classIndices;
+		for (const auto& device : deviceInfos) {
+			const int index = classIndices[device->deviceClass]++;
+			if (device->serial.find("ovrwip") != std::string::npos) continue;
+			auto serial = device->serial;
+			int serialMatches = 0;
+			for (const auto& other : deviceInfos) {
+				if (other->deviceClass == device->deviceClass && other->serial == serial) ++serialMatches;
 			}
-			if (getDeviceEnabled(2, i, 1)) {
-				if (!trkr1Saved) {
-					profile->trkr1Idx = i;
-					profile->trkr1Type = vr::ETrackedDeviceClass::TrackedDeviceClass_Controller;
-					trkr1Saved = true;
+			if (serial == "<unknown serial>" || serialMatches != 1) serial.clear();
+			auto save = [&](bool selected, int& firstIndex, int& firstType, std::string& firstSerial,
+				int& secondIndex, int& secondType, std::string& secondSerial) {
+				if (!selected) return;
+				if (firstIndex < 0) {
+					firstIndex = index;
+					firstType = device->deviceClass;
+					firstSerial = serial;
 				}
-				else {
-					profile->trkr2Idx = i;
-					profile->trkr2Type = vr::ETrackedDeviceClass::TrackedDeviceClass_Controller;
+				else if (secondIndex < 0) {
+					secondIndex = index;
+					secondType = device->deviceClass;
+					secondSerial = serial;
 				}
-			}
-			if (getDeviceEnabled(3, i, 0)) {
-				if (!cntrl1Saved) {
-					profile->cntrl1Idx = i;
-					profile->cntrl1Type = vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker;
-					cntrl1Saved = true;
-				}
-				else {
-					profile->cntrl2Idx = i;
-					profile->cntrl2Type = vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker;
-				}
-			}
-			if (getDeviceEnabled(3, i, 1)) {
-				if (!trkr1Saved) {
-					profile->trkr1Idx = i;
-					profile->trkr1Type = vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker;
-					trkr1Saved = true;
-				}
-				else {
-					profile->trkr2Idx = i;
-					profile->trkr2Type = vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker;
-				}
-			}
+			};
+			save(device->isTrackedAsCNTRL, profile->cntrl1Idx, profile->cntrl1Type, profile->cntrl1Serial,
+				profile->cntrl2Idx, profile->cntrl2Type, profile->cntrl2Serial);
+			save(device->isTrackedAsTRKR, profile->trkr1Idx, profile->trkr1Type, profile->trkr1Serial,
+				profile->trkr2Idx, profile->trkr2Type, profile->trkr2Serial);
 		}
 		saveProfiles();
 		OverlayController::appSettings()->sync();
@@ -788,54 +776,14 @@ namespace walkinplace {
 			setMidTouch(profile.midTouch);
 			setMaxTouch(profile.maxTouch);
 
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 0, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 1, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 2, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 3, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 0, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 1, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 2, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 3, false, TrackedDeviceLoc::TrackedDeviceOnHands);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 0, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 1, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 2, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_Controller, 3, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 0, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 1, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 2, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			enableDevice(vr::ETrackedDeviceClass::TrackedDeviceClass_GenericTracker, 3, false, TrackedDeviceLoc::TrackedDeviceOnFeet);
-			if (profile.cntrl1Idx >= 0) {
-				controller1ID = vr::k_unTrackedDeviceIndexInvalid;
-				enableDevice(profile.cntrl1Type, profile.cntrl1Idx, true, TrackedDeviceLoc::TrackedDeviceOnHands);
-				if (profile.cntrl2Idx >= 0) {
-					controller2ID = vr::k_unTrackedDeviceIndexInvalid;
-					enableDevice(profile.cntrl2Type, profile.cntrl2Idx, true, TrackedDeviceLoc::TrackedDeviceOnHands);
-				}
-				else {
-					controller2ID = vr::k_unTrackedDeviceIndexInvalid;
-				}
+			controller1ID = controller2ID = tracker1ID = tracker2ID = vr::k_unTrackedDeviceIndexInvalid;
+			for (const auto& device : deviceInfos) {
+				device->isTrackedAsCNTRL = false;
+				device->isTrackedAsTRKR = false;
 			}
-			else {
-				controller1ID = vr::k_unTrackedDeviceIndexInvalid;
-				//enableDevice(profile.cntrl1Type, profile.cntrl1Idx, false, 0);
-			}
-			if (profile.trkr1Idx >= 0) {
-				tracker1ID = vr::k_unTrackedDeviceIndexInvalid;
-				enableDevice(profile.trkr1Type, profile.trkr1Idx, true, TrackedDeviceLoc::TrackedDeviceOnFeet);
-				if (profile.trkr2Idx >= 0) {
-					tracker2ID = vr::k_unTrackedDeviceIndexInvalid;
-					enableDevice(profile.trkr2Type, profile.trkr2Idx, true, TrackedDeviceLoc::TrackedDeviceOnFeet);
-				}
-				else {
-					tracker2ID = vr::k_unTrackedDeviceIndexInvalid;
-				}
-			}
-			else {
-				tracker1ID = vr::k_unTrackedDeviceIndexInvalid;
-				tracker2ID = vr::k_unTrackedDeviceIndexInvalid;
-			}
-
 			initializedProfile = true;
+			profileDeviceRestorePending = true;
+			restoreProfileDevices();
 
 			auto settings = OverlayController::appSettings();
 			settings->beginGroup("walkInPlaceSettings");
@@ -861,6 +809,7 @@ namespace walkinplace {
 			settings->endGroup();
 
 			applyDataModel(QString::fromStdString(profile.modelFile));
+			LOG("Applied profile: " << profile.profileName << ", WIP " << (wipEnabled ? "enabled" : "disabled"));
 		}
 	}
 
@@ -967,87 +916,37 @@ namespace walkinplace {
 	}
 
 	void WalkInPlaceTabController::enableDevice(int deviceClass, int devIdx, bool enable, int mode) {
-		int deviceClassI = 0;
-		int idx = 0;
-		uint64_t foundDevIdx = -1;
-		for (auto dev : deviceInfos) {
-			if (dev->deviceClass == deviceClass) {
-				if (deviceClassI == devIdx) {
-					if (mode == TrackedDeviceLoc::TrackedDeviceOnHands) {
-						if (enable) {
-							if (controller1ID == vr::k_unTrackedDeviceIndexInvalid) {
-								controller1ID = dev->openvrId;
-								dev->isTrackedAsCNTRL = true;
-								foundDevIdx = idx;
-							}
-							else if (controller2ID == vr::k_unTrackedDeviceIndexInvalid) {
-								controller2ID = dev->openvrId;
-								dev->isTrackedAsCNTRL = true;
-								foundDevIdx = idx;
-							}
-						}
-						else if (!enable) {
-							if (controller1ID == dev->openvrId) {
-								controller1ID = vr::k_unTrackedDeviceIndexInvalid;
-								dev->isTrackedAsCNTRL = false;
-								foundDevIdx = idx;
-							}
-							if (controller2ID == dev->openvrId) {
-								controller2ID = vr::k_unTrackedDeviceIndexInvalid;
-								dev->isTrackedAsCNTRL = false;
-								initializedProfile = true;
-								foundDevIdx = idx;
-							}
-						}
-					}
-					else if (mode == TrackedDeviceLoc::TrackedDeviceOnFeet) {
-						if (enable) {
-							if (tracker1ID == vr::k_unTrackedDeviceIndexInvalid) {
-								tracker1ID = dev->openvrId;
-								dev->isTrackedAsTRKR = true;
-								foundDevIdx = idx;
-							}
-							else if (tracker2ID == vr::k_unTrackedDeviceIndexInvalid) {
-								tracker2ID = dev->openvrId;
-								dev->isTrackedAsTRKR = true;
-								foundDevIdx = idx;
-							}
-						}
-						else if (!enable) {
-							if (tracker1ID == dev->openvrId) {
-								tracker1ID = vr::k_unTrackedDeviceIndexInvalid;
-								dev->isTrackedAsTRKR = false;
-								foundDevIdx = idx;
-								if (tracker2ID != vr::k_unTrackedDeviceIndexInvalid) {
-									tracker1ID = tracker2ID;
-									dev->isTrackedAsTRKR = true;
-									tracker2ID = vr::k_unTrackedDeviceIndexInvalid;
-								}
-							}
-							if (tracker2ID == dev->openvrId) {
-								tracker2ID = vr::k_unTrackedDeviceIndexInvalid;
-								dev->isTrackedAsTRKR = false;
-								foundDevIdx = idx;
-							}
-						}
-					}
-					else {
-						LOG("unknown enabled tracked device location: " << mode);
-					}
+		if (devIdx < 0 || (mode != TrackedDeviceOnHands && mode != TrackedDeviceOnFeet)) return;
+		int classIndex = 0;
+		for (size_t index = 0; index < deviceInfos.size(); ++index) {
+			auto& device = deviceInfos[index];
+			if (device->deviceClass != deviceClass || classIndex++ != devIdx) continue;
+			if (device->serial.find("ovrwip") != std::string::npos) return;
+			auto& first = mode == TrackedDeviceOnHands ? controller1ID : tracker1ID;
+			auto& second = mode == TrackedDeviceOnHands ? controller2ID : tracker2ID;
+			auto& selected = mode == TrackedDeviceOnHands ? device->isTrackedAsCNTRL : device->isTrackedAsTRKR;
+			if (enable) {
+				if (first == device->openvrId || second == device->openvrId) return;
+				if (first == vr::k_unTrackedDeviceIndexInvalid) first = device->openvrId;
+				else if (second == vr::k_unTrackedDeviceIndexInvalid) second = device->openvrId;
+				else return; // The matching algorithm has two channels per role.
+				selected = true;
+				if (identifyDeviceQ.empty() || (identifyDeviceQ.front() != index && identifyDeviceQ.back() != index)) {
+					identifyDeviceQ.push(index);
+					identifyDeviceLast = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 				}
-				deviceClassI++;
 			}
-			idx++;
-		}
-		if (foundDevIdx >= 0) {
-			if (enable 
-				&& (identifyDeviceQ.empty() 
-				|| (identifyDeviceQ.front() != foundDevIdx 
-					&& identifyDeviceQ.back() != foundDevIdx))) 
-			{
-				identifyDeviceQ.push(foundDevIdx);
-				identifyDeviceLast = std::chrono::duration_cast <std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+			else {
+				if (first == device->openvrId) {
+					first = second;
+					second = vr::k_unTrackedDeviceIndexInvalid;
+				}
+				else if (second == device->openvrId) second = vr::k_unTrackedDeviceIndexInvalid;
+				selected = false;
 			}
+			initializedProfile = true;
+			profileDeviceRestorePending = false;
+			return;
 		}
 	}
 
@@ -1104,9 +1003,10 @@ namespace walkinplace {
 	}
 
 	void WalkInPlaceTabController::identifyDevice(unsigned deviceIndex, unsigned short duration) {
-		if (deviceIndex < deviceInfos.size()) {
+		if (deviceIndex < deviceInfos.size()
+			&& deviceInfos[deviceIndex]->deviceClass == vr::TrackedDeviceClass_Controller) {
 			try {
-				vr::VRSystem()->TriggerHapticPulse(deviceIndex, 0, duration);
+				vr::VRSystem()->TriggerHapticPulse(deviceInfos[deviceIndex]->openvrId, 0, duration);
 				timeLastHaptic = std::chrono::duration_cast <std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 			}
 			catch (std::exception& e) {

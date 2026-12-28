@@ -1,5 +1,6 @@
 
 #include "overlaycontroller.h"
+#include "storagepaths.h"
 #include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickView>
@@ -18,25 +19,12 @@
 #define LOG(text) std::cerr << text << std::endl;
 #define ERROR(text) std::cerr << text << std::endl;
 
-void myQtMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &msg) {	
-	QByteArray localMsg = msg.toLocal8Bit();
-	switch (type) {
-		case QtDebugMsg:
-			LOG(" (" << context.file << ":" << context.line << ")");
-			break;
-		case QtInfoMsg:
-			LOG(" (" << context.file << ":" << context.line << ")");
-			break;
-		case QtWarningMsg:
-			LOG(" (" << context.file << ":" << context.line << ")");
-			break;
-		case QtCriticalMsg:
-			LOG(" (" << context.file << ":" << context.line << ")");
-			break;
-		case QtFatalMsg:
-			LOG(" (" << context.file << ":" << context.line << ")");
-			break;
+void myQtMessageHandler(QtMsgType, const QMessageLogContext &context, const QString &msg) {
+	std::cerr << msg.toLocal8Bit().constData();
+	if (context.file) {
+		std::cerr << " (" << context.file << ":" << context.line << ")";
 	}
+	std::cerr << std::endl;
 }
 
 void installManifest(bool cleaninstall = false) {
@@ -60,6 +48,9 @@ void installManifest(bool cleaninstall = false) {
 				alreadyInstalled = true;
 			}
 		}
+		// Respect a pre-registered (for example, Nix-managed) manifest and its
+		// autolaunch preference instead of registering a second launch path.
+		if (alreadyInstalled && !cleaninstall) return;
 		auto apperror = vr::VRApplications()->AddApplicationManifest(QDir::toNativeSeparators(manifestQPath).toStdString().c_str());
 		if (apperror != vr::VRApplicationError_None) {
 			throw std::runtime_error(std::string("Could not add application manifest: ") + std::string(vr::VRApplications()->GetApplicationsErrorNameFromEnum(apperror)));
@@ -218,7 +209,7 @@ int main(int argc, char *argv[]) {
 			conf.parseFromText(logConfigDefault);
 		}
 		if (!conf.get(el::Level::Global, el::ConfigurationType::Filename)) {
-			logFilePath = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).absoluteFilePath("VRWalkInPlace.log");
+			logFilePath = QDir(walkinplace::storage::dataDirectory()).absoluteFilePath("VRWalkInPlace.log");
 			conf.set(el::Level::Global, el::ConfigurationType::Filename, QDir::toNativeSeparators(logFilePath).toStdString());
 		}
 		conf.setRemainingToDefault();
@@ -240,21 +231,37 @@ int main(int argc, char *argv[]) {
 			LOG("vrmanifest disabled.");
 		}
 
-		QSettings appSettings(QSettings::IniFormat, QSettings::UserScope, a.organizationName(), a.applicationName());
+		QSettings appSettings(walkinplace::storage::settingsFilePath(), QSettings::IniFormat);
 		walkinplace::OverlayController::setAppSettings(&appSettings);
 		LOG("Settings File: " + appSettings.fileName().toStdString());
+
+		const auto dataPath = walkinplace::storage::dataDirectory();
+		if (dataPath.isEmpty() || !QDir().mkpath(dataPath)) {
+			throw std::runtime_error("Could not create data model directory: " + dataPath.toStdString());
+		}
+		LOG("Data model directory: " << dataPath.toStdString());
 
 		QQmlEngine qmlEngine;
 
 		walkinplace::OverlayController* controller = walkinplace::OverlayController::createInstance(desktopMode, noSound);
+		// Release GL resources before QApplication closes the X display, including
+		// when initialization throws. The singleton destructor runs too late.
+		struct ControllerShutdown {
+			walkinplace::OverlayController* controller;
+			~ControllerShutdown() { controller->Shutdown(); }
+		} shutdown{controller};
 		controller->Init(&qmlEngine);
 
-        QQmlComponent component(&qmlEngine, QUrl::fromLocalFile( QFileInfo("res/qml/mainwidget.qml").absoluteFilePath() ));
+		const auto qmlPath = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath("res/qml/mainwidget.qml");
+		QQmlComponent component(&qmlEngine, QUrl::fromLocalFile(qmlPath));
 		auto errors = component.errors();
 		for (auto& e : errors) {
 			LOG("QML Error: " + e.toString().toStdString());
 		}
 		auto quickObj = component.create();
+		if (!quickObj) {
+			throw std::runtime_error("Could not load overlay QML from: " + qmlPath.toStdString());
+		}
 		controller->SetWidget(qobject_cast<QQuickItem*>(quickObj), walkinplace::OverlayController::applicationName, walkinplace::OverlayController::applicationKey);
 
 		if (!desktopMode && !noManifest) {

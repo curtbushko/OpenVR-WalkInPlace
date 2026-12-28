@@ -16,9 +16,8 @@ MyMainViewPage {
     }
 
     content: ColumnLayout {
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        spacing: 7
+        spacing: 12
+        Layout.fillWidth: true
         Layout.fillHeight: true
 
         GroupBox {
@@ -53,9 +52,7 @@ MyMainViewPage {
 
         GroupBox {
             id: mainConfigBox
-            anchors.top: parent.top
-            anchors.topMargin: 70
-
+            Layout.topMargin: 12
             Layout.fillWidth: true
             
             background: Rectangle {
@@ -73,12 +70,14 @@ MyMainViewPage {
 
                     MyToggleButton {
                         id: wipEnableToggle
+                        objectName: "wipEnableToggle"
                         text: "Enable WIP"
+                        checked: WalkInPlaceTabController.isWIPEnabled()
                         Layout.maximumWidth: 200
                         Layout.minimumWidth: 200
                         Layout.preferredWidth: 200
                         Layout.fillWidth: true
-                        onCheckedChanged: {
+                        onClicked: {
                             WalkInPlaceTabController.enableWIP(checked)
                         }
                     }
@@ -135,8 +134,8 @@ MyMainViewPage {
 
         ColumnLayout {
             id: generalInfoColumnLYO
-            anchors.top: mainConfigBox.bottom
-            anchors.topMargin: 37
+            Layout.fillWidth: true
+            Layout.topMargin: 12
             spacing: 7
 
             GroupBox {
@@ -196,8 +195,8 @@ MyMainViewPage {
 
         ColumnLayout {
             id: extraPagesColumnLYO
-            anchors.top: generalInfoColumnLYO.bottom
-            anchors.topMargin: 40
+            Layout.fillWidth: true
+            Layout.topMargin: 12
             spacing: 7
 
             GroupBox {
@@ -274,8 +273,8 @@ MyMainViewPage {
 
         ColumnLayout {
             id: dataModelColumnLYO
-            anchors.top: extraPagesColumnLYO.bottom
-            anchors.topMargin: 70
+            Layout.fillWidth: true
+            Layout.topMargin: 12
             spacing: 7
 
             GroupBox {
@@ -373,9 +372,9 @@ MyMainViewPage {
 
         ColumnLayout {
             id: profileColumnLYO
+            Layout.fillWidth: true
+            Layout.topMargin: 12
             spacing: 18
-            anchors.top: dataModelColumnLYO.bottom
-            anchors.topMargin: 20
 
             GroupBox {
 

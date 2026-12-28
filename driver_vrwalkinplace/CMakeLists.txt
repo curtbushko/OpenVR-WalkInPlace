@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.0.0)
+cmake_minimum_required(VERSION 3.18...3.31)
 
 project(DriverWalkInPlace)
 
@@ -23,5 +23,10 @@ set(SOURCES
 	)
 	
 add_library(DriverWalkInPlace SHARED ${SOURCES})
+
+find_package(Threads REQUIRED)
+find_package(Boost REQUIRED)
+target_compile_features(DriverWalkInPlace PRIVATE cxx_std_17)
+target_link_libraries(DriverWalkInPlace PRIVATE Boost::boost Threads::Threads rt)
 
 

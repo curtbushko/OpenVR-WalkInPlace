@@ -2,11 +2,13 @@
 #pragma once
 
 #include <QObject>
+#include <QVariantList>
 #include <memory>
 #include <openvr.h>
 #include <vector>
 #include <set>
 #include <vrwalkinplace.h>
+#include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <mlpack/core.hpp>
@@ -61,7 +63,7 @@ namespace walkinplace {
 		std::string profileName;
 		std::string modelFile = "temp.csv";
 
-		bool wipEnabled = false;
+		bool wipEnabled = true;
 		bool trackHMDVel = true;
 		bool trackHMDRot = true;
 		int gameType = 0;
@@ -78,6 +80,11 @@ namespace walkinplace {
 		int cntrl2Idx = -1;
 		int trkr1Idx = -1;
 		int trkr2Idx = -1;
+		// Serial identity takes precedence; indices remain a legacy fallback.
+		std::string cntrl1Serial;
+		std::string cntrl2Serial;
+		std::string trkr1Serial;
+		std::string trkr2Serial;
 	};
 
 	struct DeviceInfo {
@@ -95,6 +102,7 @@ namespace walkinplace {
 
 	class WalkInPlaceTabController : public QObject {
 		Q_OBJECT
+		friend class WalkInPlaceTabControllerTest;
 
 	private:
 		OverlayController * parent;
@@ -143,10 +151,11 @@ namespace walkinplace {
 
 		vr::VROverlayHandle_t overlayHandle;
 
-		bool wipEnabled = false;
+		bool wipEnabled = true;
 		int validSample = 0;
 		bool hasTwoControllers = false;
 		bool initializedProfile = false;
+		bool profileDeviceRestorePending = false;
 		bool initializedDriver = false;
 		bool initializedDataModel = false;
 		bool dataTrainingRequired = false;
@@ -225,6 +234,7 @@ namespace walkinplace {
 		int findMNIdxGTS(float s, arma::mat mN);
 		float findMinPeakMN(int startERR, arma::rowvec mN, float lowRange);
 
+		void restoreProfileDevices();
 		void loadDataModel();
 		void clearSamplesAndModel();
 
@@ -255,6 +265,7 @@ namespace walkinplace {
 		void eventLoopTick();
 		void handleEvent(const vr::VREvent_t& vrEvent);
 
+		Q_INVOKABLE QVariantList getDeviceChoices(int deviceClass);
 		Q_INVOKABLE unsigned getDeviceCount();
 		Q_INVOKABLE QString getDeviceSerial(unsigned index);
 		Q_INVOKABLE unsigned getDeviceId(unsigned index);

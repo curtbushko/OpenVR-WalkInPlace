@@ -8,11 +8,6 @@ Rectangle {
     height: 800
     color: myPalette.base
     
-    anchors.top: parent.top
-    anchors.left: parent.left
-    anchors.topMargin: 125
-    anchors.leftMargin: 120
-
     property string name : "default"
 
     property StackView stackView
@@ -28,19 +23,17 @@ Rectangle {
 
     ColumnLayout {
         id: mainLayout
-        Layout.leftMargin : 0
-        width: 1500
-        height: 800
-        spacing: 7
+        anchors.fill: parent
+        spacing: 12
     }
 
     Component.onCompleted: {
         content.parent = mainLayout
         content.Layout.fillHeight = true
         content.Layout.fillWidth = true
-        content.Layout.topMargin = 10
-        content.Layout.leftMargin = 130
-        content.Layout.rightMargin = 135
-        content.Layout.bottomMargin = 40
+        content.Layout.topMargin = 16
+        content.Layout.leftMargin = 24
+        content.Layout.rightMargin = 24
+        content.Layout.bottomMargin = 16
     }
 }
